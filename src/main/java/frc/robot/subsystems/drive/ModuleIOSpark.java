@@ -47,7 +47,8 @@ public class ModuleIOSpark implements ModuleIO {
   private final SparkBase driveSpark;
   private final SparkBase turnSpark;
   private final RelativeEncoder driveEncoder;
-  private final SparkAnalogSensor turnEncoder;
+  private final RelativeEncoder turnEncoder;
+  private final SparkAnalogSensor absoluteEncoder;
 
   // Closed loop controllers
   private final SparkClosedLoopController driveController;
@@ -61,6 +62,7 @@ public class ModuleIOSpark implements ModuleIO {
   // Connection debouncers
   private final Debouncer driveConnectedDebounce = new Debouncer(0.5);
   private final Debouncer turnConnectedDebounce = new Debouncer(0.5);
+  private final Debouncer absoluteEncoderConnectedDebounce = new Debouncer(0.5);
 
   public ModuleIOSpark(int module) {
     zeroRotation =
@@ -92,7 +94,8 @@ public class ModuleIOSpark implements ModuleIO {
             },
             MotorType.kBrushless);
     driveEncoder = driveSpark.getEncoder();
-    turnEncoder = turnSpark.getAnalog();
+    turnEncoder = turnSpark.getEncoder();
+    absoluteEncoder = turnSpark.getAnalog();
     driveController = driveSpark.getClosedLoopController();
     turnController = turnSpark.getClosedLoopController();
 
@@ -144,6 +147,12 @@ public class ModuleIOSpark implements ModuleIO {
         .velocityConversionFactor(turnEncoderVelocityFactor)
         .uvwAverageDepth(2);
     turnConfig
+        .analogSensor
+        .inverted(absoluteEncoderInverted)
+        .positionConversionFactor(absoluteEncoderPositionFactor)
+        .velocityConversionFactor(absoluteEncoderVelocityFactor);
+    turnConfig.limitSwitch.forwardLimitSwitchEnabled(false);
+    turnConfig
         .closedLoop
         .feedbackSensor(FeedbackSensor.kPrimaryEncoder)
         .positionWrappingEnabled(true)
@@ -164,7 +173,7 @@ public class ModuleIOSpark implements ModuleIO {
         () ->
             turnSpark.configure(
                 turnConfig, ResetMode.kResetSafeParameters, PersistMode.kPersistParameters));
-    tryUntilOk(turnSpark, 5, () -> turnSpark.getEncoder().setPosition(turnEncoder.getPosition()));
+    tryUntilOk(turnSpark, 5, () -> turnEncoder.setPosition(absoluteEncoder.getPosition()));
 
     // Create odometry queues
     timestampQueue = SparkOdometryThread.getInstance().makeTimestampQueue();
@@ -200,6 +209,12 @@ public class ModuleIOSpark implements ModuleIO {
         (values) -> inputs.turnAppliedVolts = values[0] * values[1]);
     ifOk(turnSpark, turnSpark::getOutputCurrent, (value) -> inputs.turnCurrentAmps = value);
     inputs.turnConnected = turnConnectedDebounce.calculate(!sparkStickyFault);
+    inputs.absoluteEncoderConnected =
+        absoluteEncoderConnectedDebounce.calculate(turnSpark.getForwardLimitSwitch().isPressed());
+    ifOk(
+        turnSpark,
+        absoluteEncoder::getPosition,
+        (value) -> inputs.absolutePosition = new Rotation2d(value));
 
     // Update odometry inputs
     inputs.odometryTimestamps =
