@@ -16,6 +16,7 @@ package frc.robot.subsystems.drive;
 import static frc.robot.subsystems.drive.DriveConstants.*;
 import static frc.robot.util.SparkUtil.*;
 
+import com.revrobotics.REVLibError;
 import com.revrobotics.RelativeEncoder;
 import com.revrobotics.spark.ClosedLoopSlot;
 import com.revrobotics.spark.SparkAnalogSensor;
@@ -41,7 +42,9 @@ import java.util.function.DoubleSupplier;
  * and duty cycle absolute encoder.
  */
 public class ModuleIOSpark implements ModuleIO {
+  private final int moduleId;
   private final Rotation2d zeroRotation;
+  private boolean isEncoderSynced = false;
 
   // Hardware objects
   private final SparkBase driveSpark;
@@ -65,6 +68,7 @@ public class ModuleIOSpark implements ModuleIO {
   private final Debouncer absoluteEncoderConnectedDebounce = new Debouncer(0.5);
 
   public ModuleIOSpark(int module) {
+    moduleId = module;
     zeroRotation =
         switch (module) {
           case 0 -> frontLeftZeroRotation;
@@ -173,7 +177,6 @@ public class ModuleIOSpark implements ModuleIO {
         () ->
             turnSpark.configure(
                 turnConfig, ResetMode.kResetSafeParameters, PersistMode.kPersistParameters));
-    tryUntilOk(turnSpark, 5, () -> turnEncoder.setPosition(absoluteEncoder.getPosition()));
 
     // Create odometry queues
     timestampQueue = SparkOdometryThread.getInstance().makeTimestampQueue();
@@ -228,6 +231,21 @@ public class ModuleIOSpark implements ModuleIO {
     timestampQueue.clear();
     drivePositionQueue.clear();
     turnPositionQueue.clear();
+
+    // Sync relative to absolute encoder
+    if (!isEncoderSynced && inputs.absoluteEncoderConnected) {
+      ifOk(
+          turnSpark,
+          absoluteEncoder::getPosition,
+          (value) -> {
+            REVLibError result = turnEncoder.setPosition(value);
+            if (turnEncoder.setPosition(value) == REVLibError.kOk) {
+              isEncoderSynced = true;
+              System.out.println(
+                  "Module " + moduleId + " turn encoder synced to absolute encoder.");
+            }
+          });
+    }
   }
 
   @Override
