@@ -25,6 +25,7 @@ import edu.wpi.first.hal.FRCNetComm.tInstances;
 import edu.wpi.first.hal.FRCNetComm.tResourceType;
 import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.Matrix;
+import edu.wpi.first.math.controller.ProfiledPIDController;
 import edu.wpi.first.math.estimator.SwerveDrivePoseEstimator;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -35,6 +36,8 @@ import edu.wpi.first.math.kinematics.SwerveModulePosition;
 import edu.wpi.first.math.kinematics.SwerveModuleState;
 import edu.wpi.first.math.numbers.N1;
 import edu.wpi.first.math.numbers.N3;
+import edu.wpi.first.math.trajectory.TrapezoidProfile.Constraints;
+import edu.wpi.first.math.util.Units;
 import edu.wpi.first.wpilibj.Alert;
 import edu.wpi.first.wpilibj.Alert.AlertType;
 import edu.wpi.first.wpilibj.DriverStation;
@@ -58,6 +61,7 @@ public class Drive extends SubsystemBase {
   private final SysIdRoutine sysId;
   private final Alert gyroDisconnectedAlert =
       new Alert("Disconnected gyro, using kinematics as fallback.", AlertType.kError);
+  public final ProfiledPIDController anglePID;
 
   private SwerveDriveKinematics kinematics = new SwerveDriveKinematics(moduleTranslations);
   private Rotation2d rawGyroRotation = new Rotation2d();
@@ -121,6 +125,10 @@ public class Drive extends SubsystemBase {
                 (state) -> Logger.recordOutput("Drive/SysIdState", state.toString())),
             new SysIdRoutine.Mechanism(
                 (voltage) -> runCharacterization(voltage.in(Volts)), null, this));
+    anglePID =
+        new ProfiledPIDController(12.5, 0, 0.1, new Constraints(getMaxAngularSpeedRadPerSec(), 8.0));
+    anglePID.setTolerance(Units.degreesToRadians(1));
+    anglePID.enableContinuousInput(-Math.PI, Math.PI);
   }
 
   @Override
@@ -204,6 +212,13 @@ public class Drive extends SubsystemBase {
 
     // Log optimized setpoints (runSetpoint mutates each state)
     Logger.recordOutput("SwerveStates/SetpointsOptimized", setpointStates);
+  }
+
+  public void aimRobot(Rotation2d angle) {
+    double angularVelocity = anglePID.calculate(getRotation().getRadians(), angle.getRadians());
+    Logger.recordOutput("Drive/Angle Setpoint", anglePID.getSetpoint().position);
+    Logger.recordOutput("Drive/Angle Goal", anglePID.getGoal().position);
+    runVelocity(new ChassisSpeeds(0, 0, angularVelocity));
   }
 
   /** Runs the drive in a straight line with the specified drive output. */
